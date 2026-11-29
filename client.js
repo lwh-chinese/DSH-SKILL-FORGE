@@ -110,6 +110,26 @@ window.__ModuleLoader__.load({
       }
     }
 
+    // POST that expects a binary download (batch export ZIP). On error the
+    // server still answers JSON, so detect content-type and parse accordingly.
+    async function apiDownload(op, extra) {
+      const res = await fetch(API, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(Object.assign({ op }, extra || {})),
+      })
+      const type = (res.headers.get('content-type') || '').toLowerCase()
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      if (type.indexOf('application/json') >= 0) {
+        const data = await res.json()
+        if (!data || data.ok !== true) throw new Error((data && data.error) || 'download failed')
+      }
+      const blob = await res.blob()
+      const disposition = res.headers.get('content-disposition') || ''
+      const m = /filename="([^"]+)"/.exec(disposition)
+      return { blob, filename: m ? m[1] : 'skills.zip' }
+    }
+
     // The "@" source presents installed skills as ONE drillable category row
     // ("技能") that descends into the skill list — the same two-step shape the
     // built-in @reference source uses for folders. Typing a name directly still
@@ -401,6 +421,13 @@ window.__ModuleLoader__.load({
         installUrlHint: 'Paste a GitHub repo, tree or SKILL.md page URL to install that specific skill directly.',
         urlPlaceholder: 'https://github.com/owner/repo/tree/main/skills/my-skill',
         urlInvalid: 'That does not look like a GitHub URL.',
+        batchExport: 'Export selected',
+        selectAll: 'Select all',
+        selectFirst: 'Select at least one skill first.',
+        selectCol: 'Select',
+        batchExported: 'Exported',
+        batchUnit: 'skills',
+        batchExportHint: 'Packs each selected skill (whole folder with resources) into one ZIP.',
       },
       zh: {
         title: '技能管理',
@@ -491,6 +518,13 @@ window.__ModuleLoader__.load({
         installUrlHint: '粘贴 GitHub 仓库、目录或 SKILL.md 页面链接，直接安装其中指定的那一个 skill。',
         urlPlaceholder: 'https://github.com/owner/repo/tree/main/skills/my-skill',
         urlInvalid: '这看起来不是一个 GitHub 链接。',
+        batchExport: '导出所选',
+        selectAll: '全选',
+        selectFirst: '请先勾选要导出的技能。',
+        selectCol: '选择',
+        batchExported: '已导出',
+        batchUnit: '个技能',
+        batchExportHint: '把每个选中的技能（含完整目录资源）打包成一个 ZIP。',
       },
     }
     const dict = () => {
@@ -540,6 +574,8 @@ window.__ModuleLoader__.load({
 .skm-icon-btn.hidden-state{color:var(--dsw-alias-state-warn-primary);}
 .skm-table{width:100%;border-collapse:collapse;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;overflow:hidden;}
 .skm-th,.skm-td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l1);vertical-align:middle;}
+.skm-check-col{width:34px;text-align:center;padding-left:8px;padding-right:8px;}
+.skm-check-col input[type=checkbox]{cursor:pointer;accent-color:var(--dsw-alias-brand-primary);width:15px;height:15px;margin:0;}
 .skm-th{background:var(--dsw-alias-bg-layer-1);font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--dsw-alias-label-secondary);font-weight:600;}
 .skm-tr:last-child .skm-td{border-bottom:none;}
 .skm-tr:hover .skm-td{background:transparent;}
@@ -839,6 +875,7 @@ window.__ModuleLoader__.load({
       const [installingRepo, setInstallingRepo] = React.useState(null) // fullName being installed
       const [ghResult, setGhResult] = React.useState(null) // install outcome detail, shown above the table
       const [installRoot, setInstallRoot] = React.useState('user-dsh') // target skill root for installs
+      const [selected, setSelected] = React.useState({}) // rowKey -> true, for batch export
 
       const load = React.useCallback(async () => {
         setLoading(true); setError(null)
@@ -935,6 +972,42 @@ window.__ModuleLoader__.load({
           setError(String(e && e.message || e))
         }
       }
+
+      // Batch export: pack all checked skills (whole folders, with resources)
+      // into one ZIP downloaded through the host route.
+      const exportSelected = async () => {
+        const keys = Object.keys(selected).filter(k => selected[k])
+        if (!keys.length) { notify(t.selectFirst || '请先勾选要导出的技能'); return }
+        const chosen = keys.map(k => {
+          const s = skills.find(x => rowKey(x) === k)
+          return s ? { name: s.name, source: s.source } : null
+        }).filter(Boolean)
+        if (!chosen.length) return
+        setError(null)
+        try {
+          const { blob, filename } = await apiDownload('exportBundle', { skills: chosen })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement('a')
+          a.href = url
+          a.download = filename
+          document.body.appendChild(a)
+          a.click()
+          document.body.removeChild(a)
+          setTimeout(() => { try { URL.revokeObjectURL(url) } catch (e) { /* ignore */ } }, 1000)
+          notify((t.batchExported || '已导出') + ' ' + chosen.length + ' ' + (t.batchUnit || '个技能'))
+          setSelected({})
+        } catch (e) {
+          setError(String(e && e.message || e))
+        }
+      }
+
+      const toggleSelected = (key) => setSelected(prev => {
+        const next = Object.assign({}, prev)
+        if (next[key]) delete next[key]; else next[key] = true
+        return next
+      })
+      const selectedCount = Object.keys(selected).filter(k => selected[k]).length
+      const allVisibleSelected = visibleSkills.length > 0 && visibleSkills.every(s => selected[rowKey(s)])
 
       const copyPath = async (p) => {
         try {
@@ -1172,6 +1245,10 @@ window.__ModuleLoader__.load({
             h('span', null, t.hiddenCount + ': ' + hiddenCount),
             shownCount !== totalCount && h('span', null, t.shown + ': ' + shownCount),
           ),
+          h('button', {
+            className: 'skm-btn', title: t.batchExportHint,
+            disabled: selectedCount === 0, onClick: exportSelected,
+          }, h(Icon, { name: 'download' }), t.batchExport + (selectedCount ? ' (' + selectedCount + ')' : '')),
         ),
         enhancing && h('div', { className: 'skm-msg' }, t.enhancing),
         ghResult && h('div', { className: 'skm-msg skm-result' },
@@ -1213,6 +1290,17 @@ window.__ModuleLoader__.load({
         loading ? h('div', { className: 'skm-msg' }, t.loading) :
           h('table', { className: 'skm-table' },
             h('thead', null, h('tr', null,
+              h('th', { className: 'skm-th skm-check-col' },
+                h('input', {
+                  type: 'checkbox', checked: allVisibleSelected, title: t.selectAll,
+                  onChange: () => {
+                    const next = Object.assign({}, selected)
+                    if (allVisibleSelected) visibleSkills.forEach(s => { delete next[rowKey(s)] })
+                    else visibleSkills.forEach(s => { next[rowKey(s)] = true })
+                    setSelected(next)
+                  },
+                }),
+              ),
               h('th', { className: 'skm-th', style: { width: '22%' } }, t.name),
               h('th', { className: 'skm-th' }, t.description),
               h('th', { className: 'skm-th', style: { width: '110px' } }, t.source),
@@ -1220,14 +1308,20 @@ window.__ModuleLoader__.load({
               h('th', { className: 'skm-th', style: { width: '118px', textAlign: 'right' } }, t.actions),
             )),
             h('tbody', null, skills.length === 0
-              ? h('tr', null, h('td', { className: 'skm-td', colSpan: 5 }, t.empty))
+              ? h('tr', null, h('td', { className: 'skm-td', colSpan: 6 }, t.empty))
               : visibleSkills.length === 0
-                ? h('tr', null, h('td', { className: 'skm-td', colSpan: 5 }, t.noFilterMatch))
+                ? h('tr', null, h('td', { className: 'skm-td', colSpan: 6 }, t.noFilterMatch))
                 : visibleSkills.flatMap(s => {
                 const key = rowKey(s)
                 const isOpen = expanded === key
                 const d = details[key]
                 const mainRow = h('tr', { key: key, className: 'skm-tr' + (isOpen ? ' skm-tr-open' : '') },
+                  h('td', { className: 'skm-td skm-check-col' },
+                    h('input', {
+                      type: 'checkbox', checked: !!selected[key], title: t.selectCol,
+                      onChange: () => toggleSelected(key),
+                    }),
+                  ),
                   h('td', { className: 'skm-td' },
                     h('div', { className: 'skm-name' }, s.name),
                     h('div', { className: 'skm-path' }, s.path),
@@ -1310,7 +1404,7 @@ window.__ModuleLoader__.load({
                       ),
                     )
                 const detailRow = h('tr', { key: key + '-detail', className: 'skm-detail-row' },
-                  h('td', { colSpan: 5, className: 'skm-detail-td' }, detailBody),
+                  h('td', { colSpan: 6, className: 'skm-detail-td' }, detailBody),
                 )
                 return [mainRow, detailRow]
               }),

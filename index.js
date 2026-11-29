@@ -307,6 +307,98 @@ function send(res, status, payload) {
   res.end(body)
 }
 
+function sendBinary(res, status, buffer, contentType, filename) {
+  const disp = filename ? 'attachment; filename="' + String(filename).replace(/["\r\n]/g, '_') + '"' : undefined
+  const headers = { 'Content-Type': contentType || 'application/octet-stream', 'Content-Length': buffer.length }
+  if (disp) headers['Content-Disposition'] = disp
+  res.writeHead(status, headers)
+  res.end(buffer)
+}
+
+/* ---- Minimal ZIP writer (STORE, no compression, no dependencies) ---------
+ * Used by exportBundle so a batch of skills can be downloaded as one archive.
+ * STORE keeps binary assets byte-exact and avoids pulling in a zip package,
+ * which keeps compatibility across DSH versions. */
+const CRC_TABLE = (() => {
+  const table = new Int32Array(256)
+  for (let n = 0; n < 256; n++) {
+    let c = n
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1)
+    table[n] = c
+  }
+  return table
+})()
+function crc32(buf) {
+  let c = -1
+  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8)
+  return (c ^ -1) >>> 0
+}
+function makeZip(entries) {
+  const chunks = []
+  const central = []
+  let offset = 0
+  for (const entry of entries) {
+    const nameBuf = Buffer.from(entry.name, 'utf8')
+    const data = entry.data
+    const crc = crc32(data)
+    const size = data.length
+    const local = Buffer.alloc(30)
+    local.writeUInt32LE(0x04034b50, 0)
+    local.writeUInt16LE(20, 4)       // version needed
+    local.writeUInt16LE(0x0800, 6)   // UTF-8 flag
+    local.writeUInt16LE(0, 8)        // method: store
+    local.writeUInt16LE(0, 10)       // mod time
+    local.writeUInt16LE(0x21, 12)    // mod date (1980-01-01)
+    local.writeUInt32LE(crc, 14)
+    local.writeUInt32LE(size, 18)
+    local.writeUInt32LE(size, 22)
+    local.writeUInt16LE(nameBuf.length, 26)
+    local.writeUInt16LE(0, 28)
+    chunks.push(local, nameBuf, data)
+
+    const cd = Buffer.alloc(46)
+    cd.writeUInt32LE(0x02014b50, 0)
+    cd.writeUInt16LE(20, 4)          // version made by
+    cd.writeUInt16LE(20, 6)          // version needed
+    cd.writeUInt16LE(0x0800, 8)
+    cd.writeUInt16LE(0, 10)          // method
+    cd.writeUInt16LE(0, 12)
+    cd.writeUInt16LE(0x21, 14)
+    cd.writeUInt32LE(crc, 16)
+    cd.writeUInt32LE(size, 20)
+    cd.writeUInt32LE(size, 24)
+    cd.writeUInt16LE(nameBuf.length, 28)
+    cd.writeUInt16LE(0, 30)          // extra len
+    cd.writeUInt16LE(0, 32)          // comment len
+    cd.writeUInt16LE(0, 34)          // disk number
+    cd.writeUInt16LE(0, 36)          // internal attrs
+    cd.writeUInt32LE(0, 38)          // external attrs
+    cd.writeUInt32LE(offset, 42)
+    central.push(cd, nameBuf)
+
+    offset += local.length + nameBuf.length + size
+  }
+  const centralSize = central.reduce((n, b) => n + b.length, 0)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0)
+  eocd.writeUInt16LE(0, 4)
+  eocd.writeUInt16LE(0, 6)
+  eocd.writeUInt16LE(entries.length, 8)
+  eocd.writeUInt16LE(entries.length, 10)
+  eocd.writeUInt32LE(centralSize, 12)
+  eocd.writeUInt32LE(offset, 16)
+  eocd.writeUInt16LE(0, 20)
+  return Buffer.concat([...chunks, ...central, eocd])
+}
+function collectDirFiles(dir, base, out) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, ent.name)
+    const rel = base ? base + '/' + ent.name : ent.name
+    if (ent.isDirectory()) collectDirFiles(full, rel, out)
+    else if (ent.isFile()) out.push({ name: rel, data: fs.readFileSync(full) })
+  }
+}
+
 /** Native HTTPS GET returning parsed JSON; falls back to relaxed TLS on MITM proxies. */
 function httpsGetJson(url, headers) {
   const perform = (rejectUnauthorized) => new Promise((resolve, reject) => {
@@ -1029,6 +1121,35 @@ export function apply(ctx, config = {}) {
               bySource,
               roots,
             })
+          }
+          case 'exportBundle': {
+            // Pack several skills into one ZIP for download/backup/migration.
+            // Each skill keeps its whole directory (SKILL.md + references/
+            // themes/scripts/...) so an exported skill is not a broken stub.
+            const list = Array.isArray(payload.skills) ? payload.skills : []
+            if (!list.length) return send(res, 400, { ok: false, error: '未选择任何 skill' })
+            if (list.length > 200) return send(res, 400, { ok: false, error: '一次最多导出 200 个 skill' })
+            const zipEntries = []
+            const missing = []
+            for (const item of list) {
+              const name = String(item && item.name || '')
+              const source = item && item.source || undefined
+              if (!NAME_RE.test(name)) { missing.push(name || '(空)'); continue }
+              const hit = findSkillFile(config, name, source)
+              if (!hit || !isInside(hit.root.dir, hit.file)) { missing.push(name); continue }
+              if (hit.file.endsWith('SKILL.md')) {
+                // Directory-style skill: include every file under its folder.
+                const dir = path.dirname(hit.file)
+                collectDirFiles(dir, name, zipEntries)
+              } else {
+                zipEntries.push({ name: name + '.md', data: fs.readFileSync(hit.file) })
+              }
+            }
+            if (!zipEntries.length) return send(res, 404, { ok: false, error: '没有可导出的文件' + (missing.length ? '：' + missing.join('、') : '') })
+            const zip = makeZip(zipEntries)
+            const stamp = new Date().toISOString().slice(0, 10)
+            sendBinary(res, 200, zip, 'application/zip', 'skills-' + stamp + '.zip')
+            return
           }
           case 'create': {
             const { name, description, source, content } = payload

@@ -31,6 +31,10 @@ skill 来源：
 
 详情是**只读预览**。要改正文用文件工具编辑 `SKILL.md`，刷新面板即可反映改动。详情页里还有：正文大小、**复制路径**按钮（把 `SKILL.md` 绝对路径复制到剪贴板）、**复制一份**（以新名称在原目录克隆整个 skill，frontmatter 的 `name` 会同步改写）、**导出**（把 `SKILL.md` 正文下载成本地 `.md` 文件，不经过服务端）。
 
+### 2b. 批量导出
+
+表格每行左侧有复选框，表头可**全选/取消全选当前列表**。勾选多个 skill 后点工具栏的**「导出所选 (N)」**，会把它们打包成一个 ZIP 下载。每个 skill 都保留**整个技能目录**（`SKILL.md` 以及 `references/`、`themes/`、`scripts/`、`assets/` 等配套文件，二进制按原字节保存），因此导出的 skill 可直接拷到别的机器或 agent 使用，不会出现只有孤立 `.md` 的残缺技能。ZIP 在服务端生成（STORE 模式，无第三方依赖），内置/只读 skill 也会被尝试按目录导出。
+
 ### 3. 对模型显示/隐藏
 
 对文件型 skill，眼睛图标切换它对模型的可见性。做法是**只改** frontmatter 里的 `disable-model-invocation` 字段，用单行文本替换，其它 YAML 字段（列表、块标量、注释）保持原样不动。每次切换会弹出提示（「已设为对模型可见」/「已设为对模型隐藏」）。内置 skill 没有可写文件，不显示这个按钮。
@@ -86,7 +90,7 @@ bundle patch 声明一个 agent 预设（`preset-make-skill`，order 5，id `mak
 
 ## HTTP 接口
 
-Host 半边注册一个 `webServer` 前缀路由 `/dsh-skill-forge-api`，全部为 JSON。
+Host 半边注册一个 `webServer` 前缀路由 `/dsh-skill-forge-api`。除 `exportBundle` 返回二进制 ZIP 外，其余操作均为 JSON。
 
 该路由已接入 DSH 宿主的**准入检查**：每个请求在处理前都会经过 `connection.requestRejection(request)`（宿主/Origin 校验 + 已认证 Peer 校验），未认证的请求会被回以 401/403，和 DSH 自带路由使用同一套策略。面板在浏览器中发出的同源请求会自动携带已签名的浏览器 Cookie，因此正常通过，不受影响。
 
@@ -102,6 +106,7 @@ Host 半边注册一个 `webServer` 前缀路由 `/dsh-skill-forge-api`，全部
 | `create` | POST | 创建目录式 skill |
 | `delete` | POST | 删除 skill |
 | `duplicate` | POST | 以新名称克隆一个 skill（同目录，改写 frontmatter 的 `name`） |
+| `exportBundle` | POST | 把多个 skill **连同整个目录**打包成 ZIP 下载（返回 `application/zip`） |
 | `stats` | POST | 汇总统计：按来源计数、总字节、缺少 `description` 的数量等 |
 
 GitHub 搜索优先用原生 HTTPS（针对 MITM 代理做了宽松 TLS 回退），以 DSH 的 `web` 服务作为后备，并对偶发的非 JSON 响应重试一次。
