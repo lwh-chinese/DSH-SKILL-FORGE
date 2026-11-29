@@ -1063,7 +1063,12 @@ export function apply(ctx, config = {}) {
             if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) {
               return send(res, 400, { ok: false, error: '无效的仓库名（应为 owner/repo）' })
             }
-            const ref = String(branch || defaultBranch || 'main')
+            // Optional: install only the skill at this repo-relative path (a
+            // SKILL.md file or a directory containing one), instead of every
+            // SKILL.md in the repo. Populated when the user pastes a specific
+            // GitHub tree/blob page URL.
+            const skillPathFilter = payload.skillPath ? String(payload.skillPath).replace(/^\/+|\/+$/g, '') : ''
+            let ref = String(branch || defaultBranch || 'main')
             const token = payload.token || config.githubToken || process.env.GITHUB_TOKEN || ''
             const apiHeaders = {
               Accept: 'application/vnd.github+json',
@@ -1075,11 +1080,21 @@ export function apply(ctx, config = {}) {
 
             // 1. List the repo tree: SKILL.md files plus every blob, so each
             // skill can be installed together with its resource folders.
-            const treeUrl = 'https://api.github.com/repos/' + fullName + '/git/trees/' + encodeURIComponent(ref) + '?recursive=1'
+            const treeUrlFor = (r) => 'https://api.github.com/repos/' + fullName + '/git/trees/' + encodeURIComponent(r) + '?recursive=1'
             let skillPaths
             let allBlobs
             try {
-              const { status, json } = await fetchGithubJson(treeUrl, apiHeaders, webSvc)
+              let result = await fetchGithubJson(treeUrlFor(ref), apiHeaders, webSvc)
+              // If the caller gave no explicit branch and the guessed default
+              // branch is wrong, fall back to main/master before giving up.
+              if ((result.status < 200 || result.status >= 300) && !branch && !defaultBranch) {
+                for (const alt of ['main', 'master']) {
+                  if (alt === ref) continue
+                  const altResult = await fetchGithubJson(treeUrlFor(alt), apiHeaders, webSvc)
+                  if (altResult.status >= 200 && altResult.status < 300) { result = altResult; ref = alt; break }
+                }
+              }
+              const { status, json } = result
               if (status < 200 || status >= 300) {
                 return send(res, 200, { ok: false, error: '读取仓库目录失败：HTTP ' + status + '（分支 ' + ref + ' 是否存在？）' })
               }
@@ -1093,6 +1108,19 @@ export function apply(ctx, config = {}) {
               }
             } catch (error) {
               return send(res, 200, { ok: false, error: '无法读取仓库目录：' + (error instanceof Error ? error.message : String(error)) })
+            }
+            if (skillPathFilter) {
+              // Narrow to a single skill when the user pasted a specific page.
+              // Accept either the SKILL.md file itself or a directory prefix.
+              const f = skillPathFilter.replace(/\/SKILL\.md$/i, '').replace(/\/+$/, '')
+              const matched = skillPaths.filter(p => {
+                const dir = p.replace(/\/SKILL\.md$/i, '').replace(/\/+$/, '')
+                return dir === f || dir.startsWith(f + '/')
+              })
+              if (!matched.length) {
+                return send(res, 200, { ok: false, error: '该页面下没有找到 SKILL.md（路径：' + skillPathFilter + '）' })
+              }
+              skillPaths = matched
             }
             if (!skillPaths.length) {
               return send(res, 200, { ok: false, error: '该仓库中未找到 SKILL.md（支持根目录或 skills/ 下的标准布局）' })

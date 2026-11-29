@@ -397,6 +397,10 @@ window.__ModuleLoader__.load({
         incompleteHint: 'This skill is incomplete',
         sharedAllAgents: 'shared by all agents',
         installFullHint: 'Downloads the whole skill folder (SKILL.md plus references/themes/scripts), not just SKILL.md.',
+        installFromUrl: 'Install from URL',
+        installUrlHint: 'Paste a GitHub repo, tree or SKILL.md page URL to install that specific skill directly.',
+        urlPlaceholder: 'https://github.com/owner/repo/tree/main/skills/my-skill',
+        urlInvalid: 'That does not look like a GitHub URL.',
       },
       zh: {
         title: '技能管理',
@@ -483,6 +487,10 @@ window.__ModuleLoader__.load({
         incompleteHint: '这个 skill 不完整',
         sharedAllAgents: '所有 agent 共用',
         installFullHint: '会下载整个技能目录（SKILL.md 加 references/themes/scripts 等配套文件），不只是 SKILL.md。',
+        installFromUrl: '从链接安装',
+        installUrlHint: '粘贴 GitHub 仓库、目录或 SKILL.md 页面链接，直接安装其中指定的那一个 skill。',
+        urlPlaceholder: 'https://github.com/owner/repo/tree/main/skills/my-skill',
+        urlInvalid: '这看起来不是一个 GitHub 链接。',
       },
     }
     const dict = () => {
@@ -613,7 +621,8 @@ window.__ModuleLoader__.load({
 .skm-search-row .skm-btn{flex:none;}
 .skm-modal-actions{display:flex;justify-content:center;padding:10px 0 2px;border-top:1px dashed var(--dsw-alias-border-l1);flex:none;}
 /* Search box, root picker and hints are pinned above the scrolling results. */
-.skm-modal-body > .skm-search-row,.skm-modal-body > .skm-hint{flex:none;}
+.skm-modal-body > .skm-search-row,.skm-modal-body > .skm-hint,.skm-modal-body > .skm-url-block{flex:none;}
+.skm-url-block{display:flex;flex-direction:column;gap:6px;padding-bottom:10px;border-bottom:1px dashed var(--dsw-alias-border-l1);}
 .skm-hint{margin:0;font-size:11.5px;color:var(--dsw-alias-label-secondary);line-height:1.5;}
 /* suppress browser spellcheck squiggles on all plugin controls */
 .skm-root input,.skm-root textarea,.skm-root button{spellcheck:false;}
@@ -680,10 +689,45 @@ window.__ModuleLoader__.load({
       try { window.open(url, '_blank', 'noopener,noreferrer') } catch (e) { /* ignore */ }
     }
 
+    // Parse a GitHub page URL into the bits the install API needs. Supports:
+    //   https://github.com/owner/repo
+    //   https://github.com/owner/repo/tree/<branch>[/<folder>[/...]]
+    //   https://github.com/owner/repo/blob/<branch>/<path>/SKILL.md
+    // A directory/SKILL.md path narrows the install to that one skill; a bare
+    // repo URL installs every SKILL.md found in the repo.
+    function parseGithubUrl(raw) {
+      if (!raw) return null
+      let u
+      try { u = new URL(String(raw).trim()) } catch (e) { return null }
+      const host = (u.hostname || '').toLowerCase()
+      if (host !== 'github.com' && host !== 'www.github.com') return null
+      const segs = u.pathname.split('/').filter(Boolean)
+      if (segs.length < 2) return null
+      const fullName = segs[0] + '/' + segs[1].replace(/\.git$/i, '')
+      if (!/^[\w.-]+\/[\w.-]+$/.test(fullName)) return null
+      let branch = ''
+      let skillPath = ''
+      if ((segs[2] === 'tree' || segs[2] === 'blob') && segs.length > 3) {
+        branch = decodeURIComponent(segs[3])
+        const rest = segs.slice(4).map(s => decodeURIComponent(s)).join('/').replace(/\/+$/, '')
+        if (rest) skillPath = rest.replace(/\/SKILL\.md$/i, '')
+      }
+      return { fullName, branch, skillPath }
+    }
+
     // GitHub skill search modal. Search results are shown as repository cards;
     // adopting one launches the "制作 skill" preset with the repo as context.
-    function GithubModal({ t, query, setQuery, items, loading, enhancing, installingRepo, roots, installRoot, setInstallRoot, onSearch, onUse, onInstall, onJump, onClose }) {
+    function GithubModal({ t, query, setQuery, items, loading, enhancing, installingRepo, roots, installRoot, setInstallRoot, onSearch, onUse, onInstall, onInstallUrl, onJump, onClose }) {
       const onKeyDown = (e) => { if (e.key === 'Enter') { e.preventDefault(); onSearch() } }
+      const [urlValue, setUrlValue] = React.useState('')
+      const [urlError, setUrlError] = React.useState('')
+      const doInstallUrl = () => {
+        const parsed = parseGithubUrl(urlValue)
+        if (!parsed) { setUrlError(t.urlInvalid); return }
+        setUrlError('')
+        onInstallUrl(parsed)
+      }
+      const onUrlKeyDown = (e) => { if (e.key === 'Enter') { e.preventDefault(); doInstallUrl() } }
       // Only writable roots are offered; the shared user-level root is the
       // default so a skill installed here is visible to every agent, not just
       // the project it happened to be installed from.
@@ -705,6 +749,22 @@ window.__ModuleLoader__.load({
               h('button', {
                 className: 'skm-btn primary', onClick: onSearch, disabled: loading || !query.trim(),
               }, loading ? t.searching : t.search),
+            ),
+            // Paste a specific GitHub page URL to install just that skill.
+            h('div', { className: 'skm-url-block' },
+              h('div', { className: 'skm-search-row' },
+                h('input', {
+                  className: 'skm-input', value: urlValue, placeholder: t.urlPlaceholder,
+                  spellCheck: false, autoComplete: 'off',
+                  onChange: e => { setUrlValue(e.target.value); setUrlError('') }, onKeyDown: onUrlKeyDown,
+                }),
+                h('button', {
+                  className: 'skm-btn', onClick: doInstallUrl,
+                  disabled: !!installingRepo || !urlValue.trim(), title: t.installUrlHint,
+                }, h(Icon, { name: 'download' }), installingRepo ? t.installing : t.installFromUrl),
+              ),
+              urlError && h('div', { className: 'skm-detail-err' }, urlError),
+              h('p', { className: 'skm-hint' }, t.installUrlHint),
             ),
             writable.length > 0 && h('div', { className: 'skm-search-row skm-install-root' },
               h('label', { className: 'skm-sort-label' }, t.installChooseRoot),
@@ -912,6 +972,40 @@ window.__ModuleLoader__.load({
           if (withFiles.length) {
             parts.push(withFiles.map(x => x.name + ' · ' + x.files + ' ' + (t.filesWord || '个文件')).join('；'))
           }
+          const incomplete = list.filter(x => (Array.isArray(x.missing) && x.missing.length) || (Array.isArray(x.failed) && x.failed.length))
+          if (incomplete.length) {
+            parts.push('⚠ ' + incomplete.map(x => {
+              const miss = (x.missing || []).slice(0, 3).join(', ')
+              const fail = (x.failed || []).slice(0, 3).join(', ')
+              return x.name + '：' + [miss && (t.missingRes || '缺少') + ' ' + miss, fail && (t.failedRes || '下载失败') + ' ' + fail].filter(Boolean).join('；')
+            }).join(' | '))
+          }
+          setGhResult(parts.join('　'))
+          setGhOpen(false)
+        } catch (e) {
+          setError(String(e && e.message || e))
+        } finally {
+          setInstallingRepo(null)
+        }
+      }
+
+      // Install exactly one skill from a pasted GitHub page URL.
+      const installFromUrl = async (parsed) => {
+        setInstallingRepo(parsed.fullName)
+        setError(null)
+        try {
+          const data = await api('installFromGithub', {
+            fullName: parsed.fullName,
+            branch: parsed.branch || undefined,
+            skillPath: parsed.skillPath || undefined,
+            source: installRoot || undefined,
+          }, { timeoutMs: 180000 })
+          if (!data.ok) throw new Error(data.error || 'install failed')
+          await load()
+          const list = Array.isArray(data.installed) ? data.installed : []
+          const parts = [data.message || (t.installed + ' ' + parsed.fullName)]
+          const withFiles = list.filter(x => typeof x.files === 'number' && x.files > 1)
+          if (withFiles.length) parts.push(withFiles.map(x => x.name + ' · ' + x.files + ' ' + (t.filesWord || '个文件')).join('；'))
           const incomplete = list.filter(x => (Array.isArray(x.missing) && x.missing.length) || (Array.isArray(x.failed) && x.failed.length))
           if (incomplete.length) {
             parts.push('⚠ ' + incomplete.map(x => {
@@ -1228,6 +1322,7 @@ window.__ModuleLoader__.load({
           onSearch: doGithubSearch,
           onUse: (kw, repo) => startWithKeyword(kw, repo),
           onInstall: installRepo,
+          onInstallUrl: installFromUrl,
           onJump: (kw) => startWithKeyword(kw, null),
           onClose: () => setGhOpen(false),
         }),
