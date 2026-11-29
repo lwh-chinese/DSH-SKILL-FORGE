@@ -495,10 +495,18 @@ window.__ModuleLoader__.load({
 .skm-root{height:100%;min-height:0;overflow:auto;padding:24px 28px;box-sizing:border-box;
   color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base);
   font-family:inherit;font-size:14px;line-height:1.5;}
-.skm-head{display:flex;align-items:center;gap:10px;margin-bottom:18px;}
+/* The sidebar is narrow: without wrapping, the action buttons get pushed out
+   of view and the user cannot find the GitHub search button at all. Let the
+   title shrink and wrap the buttons onto a second row when space is tight. */
+.skm-head{display:flex;align-items:center;gap:10px;margin-bottom:18px;flex-wrap:wrap;}
+.skm-head > div:first-child{flex:1 1 120px;min-width:0;}
 .skm-title{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em;}
 .skm-sub{margin:2px 0 0;color:var(--dsw-alias-label-secondary);font-size:12px;}
 .skm-grow{flex:1;}
+.skm-head .skm-btn{flex:none;}
+/* The GitHub search entry is the primary action of this panel: make it stand
+   out so it cannot be mistaken for the filter icon in a narrow sidebar. */
+.skm-gh-launch{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary);}
 .skm-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;
   border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);
   color:var(--dsw-alias-label-primary);border-radius:7px;padding:6px 13px;
@@ -595,7 +603,9 @@ window.__ModuleLoader__.load({
    and grows the modal until it covers the whole screen. */
 .skm-modal-body{padding:16px 18px;overflow:hidden;display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;}
 .skm-search-row{display:flex;gap:8px;align-items:center;}
-.skm-search-row .skm-input{flex:1;}
+.skm-search-row .skm-input{flex:1;min-width:0;}
+/* Keep action buttons visible: a flex input can otherwise squeeze them out. */
+.skm-search-row .skm-btn{flex:none;}
 .skm-modal-actions{display:flex;justify-content:center;padding:10px 0 2px;border-top:1px dashed var(--dsw-alias-border-l1);flex:none;}
 /* Search box, root picker and hints are pinned above the scrolling results. */
 .skm-modal-body > .skm-search-row,.skm-modal-body > .skm-hint{flex:none;}
@@ -1029,8 +1039,9 @@ window.__ModuleLoader__.load({
             onClick: load, disabled: loading,
           }, h(Icon, { name: 'refresh' })),
           h('button', {
-            className: 'skm-btn', onClick: () => { setCreating(null); setGhOpen(true); setError(null) },
-          }, h(Icon, { name: 'search' }), t.findGithub),
+            className: 'skm-btn skm-gh-launch', onClick: () => { setCreating(null); setGhOpen(true); setError(null) },
+            title: t.findGithub, 'aria-label': t.findGithub,
+          }, h(Icon, { name: 'github' }), t.findGithub),
           h('button', {
             className: 'skm-btn primary', onClick: startCreate,
           }, h(Icon, { name: 'plus' }), t.newSkill),
