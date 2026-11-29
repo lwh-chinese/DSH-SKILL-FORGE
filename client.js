@@ -584,20 +584,26 @@ window.__ModuleLoader__.load({
 /* GitHub search modal */
 .skm-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;
   background:rgba(0,0,0,.68);padding:24px;}
-.skm-modal{width:min(680px,100%);max-height:86vh;display:flex;flex-direction:column;
+.skm-modal{width:min(620px,100%);max-height:min(560px,78vh);display:flex;flex-direction:column;
   background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;
   box-shadow:0 18px 48px rgba(0,0,0,.6);overflow:hidden;}
 .skm-modal .skm-input,.skm-modal .skm-btn{background:var(--dsw-alias-bg-base);}
-.skm-modal-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);}
+.skm-modal-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);flex:none;}
 .skm-modal-title{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;flex:1;}
-.skm-modal-body{padding:16px 18px;overflow:auto;display:flex;flex-direction:column;gap:12px;}
+/* Body never scrolls: the search controls stay visible, only the result list
+   scrolls. Without this, a long result list pushes the search input out of view
+   and grows the modal until it covers the whole screen. */
+.skm-modal-body{padding:16px 18px;overflow:hidden;display:flex;flex-direction:column;gap:12px;flex:1;min-height:0;}
 .skm-search-row{display:flex;gap:8px;align-items:center;}
 .skm-search-row .skm-input{flex:1;}
-.skm-modal-actions{display:flex;justify-content:center;padding:10px 0 2px;border-top:1px dashed var(--dsw-alias-border-l1);}
+.skm-modal-actions{display:flex;justify-content:center;padding:10px 0 2px;border-top:1px dashed var(--dsw-alias-border-l1);flex:none;}
+/* Search box, root picker and hints are pinned above the scrolling results. */
+.skm-modal-body > .skm-search-row,.skm-modal-body > .skm-hint{flex:none;}
 .skm-hint{margin:0;font-size:11.5px;color:var(--dsw-alias-label-secondary);line-height:1.5;}
 /* suppress browser spellcheck squiggles on all plugin controls */
 .skm-root input,.skm-root textarea,.skm-root button{spellcheck:false;}
-.skm-gh-results{display:flex;flex-direction:column;gap:8px;margin-top:2px;}
+.skm-gh-results{display:flex;flex-direction:column;gap:8px;margin-top:2px;flex:1;min-height:0;overflow:auto;
+  padding-right:4px;scrollbar-width:thin;}
 .skm-gh-card{display:flex;gap:12px;align-items:center;padding:11px 12px;border:1px solid var(--dsw-alias-border-l1);
   border-radius:8px;background:var(--dsw-alias-bg-layer-1);}
 .skm-gh-card-main{flex:1;min-width:0;}
