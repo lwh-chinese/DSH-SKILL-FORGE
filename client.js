@@ -595,7 +595,12 @@ window.__ModuleLoader__.load({
 .skm-modal{width:min(620px,100%);max-height:min(560px,78vh);display:flex;flex-direction:column;
   background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;
   box-shadow:0 18px 48px rgba(0,0,0,.6);overflow:hidden;}
-.skm-modal .skm-input,.skm-modal .skm-btn{background:var(--dsw-alias-bg-base);}
+/* Keep primary buttons on the brand background. The old blanket rule below
+   overwrote .skm-btn.primary with bg-base, making its bg-base-coloured label
+   invisible (white on white) — that is why the Search button vanished. */
+.skm-modal .skm-input{background:var(--dsw-alias-bg-base);}
+.skm-modal .skm-btn:not(.primary){background:var(--dsw-alias-bg-base);}
+.skm-modal .skm-btn.primary{background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base);border-color:transparent;}
 .skm-modal-head{display:flex;align-items:center;gap:8px;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);flex:none;}
 .skm-modal-title{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600;flex:1;}
 /* Body never scrolls: the search controls stay visible, only the result list
